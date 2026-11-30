@@ -1,11 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
-using NetworkMonitor.Objects.Factory;
 using NetworkMonitor.Objects.ServiceMessage;
 using System;
 using System.Threading.Tasks;
-using System.Collections.Generic;
 using NetworkMonitor.Scheduler.Services;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using NetworkMonitor.BackgroundService;
@@ -13,44 +10,55 @@ namespace NetworkMonitor.Scheduler
 {
     public class DataPurgeScheduleTask : ScheduledProcessor
     {
-        private ILogger _logger;
+        private readonly ILogger<DataPurgeScheduleTask> _logger;
         public DataPurgeScheduleTask(ILogger<DataPurgeScheduleTask> logger, IServiceScopeFactory serviceScopeFactory, IConfiguration config) : base(serviceScopeFactory)
         {
             _logger = logger;
             string scheduleStr = config.GetValue<string>("DataPurgeSchedule") ?? "0 1 * * 0";
             updateSchedule(scheduleStr);
         }
-        public override Task ProcessInScope(IServiceProvider serviceProvider)
+        public override async Task ProcessInScope(IServiceProvider serviceProvider)
         {
-            string message = " SCHEDULE  : Starting Data Purge schedule  . ";
-            IServiceState serviceState = serviceProvider.GetService<IServiceState>()!;
+            var serviceState = serviceProvider.GetRequiredService<IServiceState>();
+            bool purgeReady = serviceState.IsMonitorDataPurgeReady;
             try
             {
-                if (serviceState.IsMonitorDataPurgeReady)
+                if (purgeReady)
                 {
-                    serviceState.RabbitRepo.PublishAsync("dataPurge", null);
-                    message += " Success : Sent purgeData event.";
-                    _logger.LogInformation(message);
+                    // Clear readiness before publishing so a fast completion reply is preserved.
                     serviceState.IsMonitorDataPurgeReady = false;
+                    await serviceState.RabbitRepo.PublishAsync("dataPurge", null);
                 }
                 else
                 {
-                    var serviceObj = new MonitorDataInitObj()
+                    var serviceObj = new MonitorDataInitObj
                     {
                         IsDataPurgeReady = true,
                         IsDataPurgeMessage = true
                     };
-                    serviceState.RabbitRepo.PublishAsync<MonitorDataInitObj>("dataWakeUp", serviceObj);
-                    message += " Warning : MonitorData has not signalled it is ready. Sent dataWakeUp event. ";
-                    _logger.LogWarning(message);
+                    await serviceState.RabbitRepo.PublishAsync<MonitorDataInitObj>("dataCheck", serviceObj);
                 }
             }
-            catch (Exception e)
+            catch (Exception ex)
             {
-                message += " Error : occured in DataPurgeScheduleTask.ProcesInScope() : Error Was : " + e.Message.ToString();
-                _logger.LogError(message);
+                if (purgeReady)
+                {
+                    serviceState.IsMonitorDataPurgeReady = true;
+                }
+
+                _logger.LogError(ex, "Failed to publish {Exchange} for scheduled data purge.",
+                    purgeReady ? "dataPurge" : "dataCheck");
+                return;
             }
-            return Task.CompletedTask;
+
+            if (purgeReady)
+            {
+                _logger.LogInformation("Published dataPurge event.");
+            }
+            else
+            {
+                _logger.LogWarning("MonitorData has not signalled purge readiness. Published dataCheck event.");
+            }
         }
     }
 }
