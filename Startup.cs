@@ -58,6 +58,7 @@ namespace NetworkMonitor
             services.AddSingleton<IHostedService, PaymentScheduleTask>();
             services.AddSingleton<IHostedService, DataCheckScheduleTask>();
             services.AddSingleton<IHostedService, DataPurgeScheduleTask>();
+            services.AddSingleton<IHostedService, AccountExpiryScheduleTask>();
             services.AddSingleton<IHostedService, ReportScheduleTask>();
             services.AddSingleton<IHostedService, HealthCheckScheduleTask>();
             services.AddSingleton<IHostedService, ResetScheduleTask>();
